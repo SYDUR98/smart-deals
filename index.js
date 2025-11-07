@@ -1,17 +1,99 @@
 const express = require("express");
 const cors = require("cors");
+require('dotenv').config()
+const jwt = require('jsonwebtoken');
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const app = express();
 const port = process.env.PORT || 3000;
+
+// firebase functionality start 
+// file name firebase admin : smart-deals-project-firebase-adminsdk.json
+// const admin = require("firebase-admin");
+
+// const serviceAccount = require("./smart-deals-project-firebase-adminsdk.json");
+
+// admin.initializeApp({
+//   credential: admin.credential.cert(serviceAccount)
+// });
+// firebase functionality end
+
+
 //smartserver
 //RlMrzsghI9d4yDBU
-
+// console.log(process.env)
 // middleware
 app.use(cors());
 app.use(express.json());
 
+
+const admin = require("firebase-admin");
+const serviceAccount = require("./smart-deals-project-firebase2-adminsdk-agin.json");
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount)
+});
+
+
+// middleware again 
+const verifyFireBaseToken = async (req,res,next) =>{
+  const authorization = req.headers.authorization
+  if(!authorization){
+    return res.status(401).send({message:'unautorized access'})
+  }
+  const token = authorization.split(' ')[1]
+  try{
+    const decoded = await admin.auth().verifyIdToken(token) 
+    console.log('inside token', decoded)
+    req.token_email = decoded.email
+    next();
+  }
+  catch(error){
+    return res.status(401).send({message: 'unauthorized access'})
+
+  }
+
+  // next()
+}
+
+// create middleware and use in API
+// const logger = (req,res,next) =>{
+//   console.log("logging information")
+//   next()
+// }
+
+// verify token functionality start 
+// const verifyFireBaseToken = async (req,res,next)=>{
+//   console.log('in the verify middleware',req.headers.authorization)
+//   if(!req.headers.authorization){
+//     // do not allow to go
+//     return res.status(401).send({message:'unauthorized access'})
+//   }
+
+//   const token = req.headers.authorization.split(' ')[1]
+//   if(!token){
+//     return res.status(401).send({message:'unauthorized access'})
+//   }
+
+//   try{
+//     const userInfo = await admin.auth().verifyIdToken(token)
+//     req.token_email = userInfo.email;
+//     console.log("after token validation",userInfo)
+//     next()
+//   }
+//   catch{
+//     return res.status(401).send({message:'unauthorized access'})
+//   }
+  
+
+//   //
+  
+// }
+
+// verify token functionality end
+
+// const uri =
+//   "mongodb+srv://smartserver:RlMrzsghI9d4yDBU@cluster0.chduhq7.mongodb.net/?appName=Cluster0";
 const uri =
-  "mongodb+srv://smartserver:RlMrzsghI9d4yDBU@cluster0.chduhq7.mongodb.net/?appName=Cluster0";
+  `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.chduhq7.mongodb.net/?appName=Cluster0`;
 
 // Create a MongoClient with a MongoClientOptions object to set the Stable API version
 const client = new MongoClient(uri, {
@@ -29,57 +111,156 @@ app.get("/", (req, res) => {
 async function run() {
   try {
     await client.connect();
-    const db = client.db('smart_db')   // any name -> smart_bd
-    const productCollection = db.collection('products')   // any name -> products
+    const db = client.db("smart_db"); // any name -> smart_bd
+    const productCollection = db.collection("products"); // any name -> products(jodithake tahole oitai nibe jodi nah thake create korbe)
+    const bidsCollection = db.collection("bids"); // another
+    const userCollection = db.collection('users') // 
 
-    app.get('/products',async(req,res)=>{
-      const cursor = productCollection.find()
+
+    // jwt related API
+    app.post('/getToken',(req,res)=>{
+      const loggedUser = req.body
+      const token = jwt.sign(loggedUser,process.env.JWT_SECRET,{expiresIn:'1h'})
+      res.send({token:token})
+    })
+
+    // user functionalaty 
+    app.post('/users',async(req,res)=>{
+      const newUser = req.body
+      const email = req.body.email
+      const query = {email:email}
+      const existingUser = await userCollection.findOne(query)
+      if(existingUser){
+        res.send({message:"user already exists. do not need to insert again"})
+      }
+      else{
+        const result = await userCollection.insertOne(newUser)
+        res.send(result)
+      }
+      
+    })
+
+    // product related functionality 
+    app.get("/products", async (req, res) => {
+      // const projectField = {title: 1,price_min: 1,price_max:1,image:1}
+      // const cursor = productCollection.find().sort({price_min: -1}).skip(2).limit(5).project(projectField)
+
+      // console.log(req.query);
+      const email = req.query.email;
+      const query = {};
+      if (email) {
+        query.email = email;
+      }
+
+      const cursor = productCollection.find(query);
       const result = await cursor.toArray();
+      res.send(result);
+    });
+
+
+    app.get('/latestProduct',async(req,res)=>{
+      const cursor = productCollection.find().sort({created_at:1})
+      const result = await cursor.toArray()
       res.send(result)
     })
 
-    app.get('/products/:id',async(req,res)=>{
-      const id = req.params.id
-      const query = {_id: new ObjectId(id)}
-      const result = await productCollection.findOne(query)
-      res.send(result)
-    })
+    app.get("/products/:id", async (req, res) => {
+      const id = req.params.id;
+      const query = { _id: new ObjectId(id) };
+      const result = await productCollection.findOne(query);
+      res.send(result);
+    });
 
-    app.post('/products',async(req,res)=>{
-       const newProduct = req.body;
-       const result = await productCollection.insertOne(newProduct);
-       res.send(result)
-    })
+    app.post("/createproducts",verifyFireBaseToken, async (req, res) => {
+      // console.log('headers in the post',req.headers)
+      const newProduct = req.body;
+      const result = await productCollection.insertOne(newProduct);
+      res.send(result);
+    });
 
-    app.patch('/products/:id',async(req,res)=>{
+    app.patch("/products/:id", async (req, res) => {
       const id = req.params.id;
       const updatedProduct = req.body;
-      const query = {_id:new ObjectId(id)}
+      const query = { _id: new ObjectId(id) };
       const update = {
         $set: {
-          name : updatedProduct.name,
-          price: updatedProduct.price
-        }
+          name: updatedProduct.name,
+          price: updatedProduct.price,
+        },
+      };
+      const result = await productCollection.updateOne(query, update);
+      res.send(result);
+    });
+
+    app.delete("/products/:id", async (req, res) => {
+      const id = req.params.id;
+      const query = { _id: new ObjectId(id) };
+      const result = await productCollection.deleteOne(query);
+      res.send(result);
+    });
+
+    // bids realted api
+    app.get("/bids", verifyFireBaseToken, async (req, res) => {
+      const email = req.query.email;
+      const query = {};
+      if (email) {
+        query.buyer_email = email;
       }
-      const result = await productCollection.updateOne(query,update);
+      const cursor = bidsCollection.find(query);
+      const result = await cursor.toArray();
+      res.send(result);
+    });
+
+    app.get('/product/bids/:productId',async(req,res)=>{
+      const productId = req.params.productId;
+      const query = {productId:productId}
+      const cursor = bidsCollection.find(query).sort({bid:-1})
+      const result = await cursor.toArray()
+      res.send(result)
+    })
+// logger,verifyFireBaseToken,
+    app.get('/mybits',verifyFireBaseToken,async(req,res)=>{
+      // console.log('headers', req)
+      const query = {};
+      const email = req.query.email
+      if(email){
+        if(email !== req.token_email){
+         return res.status(403).send({message:"forbidden access"})
+        }
+        query.email = email
+      }
+      const cursor = bidsCollection.find(query)
+      const result = await cursor.toArray()
       res.send(result)
     })
 
-    app.delete('/products/:id',async(req,res)=>{
-      const id = req.params.id
-      const query = {_id: new ObjectId(id)}
-      const result = await productCollection.deleteOne(query)
+    app.delete('/mybits/:id',(req,res)=>{
+      const productId = req.params.id
+      const query = {_id: new ObjectId(productId)}
+      const result = bidsCollection.deleteOne(query)
       res.send(result)
     })
 
 
+    app.get("/showbids",async(req,res)=>{
+      const cursor = bidsCollection.find()
+      const result = await cursor.toArray()
+      res.send(result)
+    })
+
+    app.post("/allbits",async(req,res) => {
+      const newBid = req.body;
+      const result = await bidsCollection.insertOne(newBid)
+      res.send(result)
+    })
+
+    
 
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
     );
   } finally {
-    
   }
 }
 run().catch(console.dir);

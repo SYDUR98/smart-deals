@@ -1,1 +1,4 @@
 node_modules
+.env
+smart-deals-project-firebase-adminsdk.json
+smart-deals-project-firebase2-adminsdk-agin.json
